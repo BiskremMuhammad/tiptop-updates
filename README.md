@@ -1,2 +1,3 @@
-# tiptop-updates
-Finished versions of Tiptop Remote
+# Tiptop Remote
+
+Finished versions, for the app itself. Get Tiptop at https://tiptop.biskremer.com
