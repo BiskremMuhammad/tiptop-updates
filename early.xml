@@ -5,16 +5,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Tiptop Remote</title>
         <sparkle:bundleIdentifier>com.biskremer.tiptop</sparkle:bundleIdentifier>
         <item>
-            <title>1.26.1231</title>
-            <pubDate>Thu, 31 Dec 2026 21:42:52 +0200</pubDate>
+            <title>1.27.0101</title>
+            <pubDate>Fri, 01 Jan 2027 20:52:20 +0200</pubDate>
             <sparkle:criticalUpdate sparkle:version="1303"></sparkle:criticalUpdate>
-            <sparkle:version>1756</sparkle:version>
-            <sparkle:shortVersionString>1.26.1231</sparkle:shortVersionString>
+            <sparkle:channel>first</sparkle:channel>
+            <sparkle:version>1848</sparkle:version>
+            <sparkle:shortVersionString>1.27.0101</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/BiskremMuhammad/tiptop-updates/releases/download/mac/v1.26.1231%2B1756/Tiptop-Remote-1.26.1231-1756.zip" length="41310899" type="application/octet-stream" sparkle:edSignature="zjp/l/wSpujnKK2qgtVUTO0HlDO47xv92000wqL+24LuO8aBh3+H0gnTeChzu61UoL5tuJ8OMXs7aJGrGxp5BQ=="></enclosure>
+            <enclosure url="https://github.com/BiskremMuhammad/tiptop-updates/releases/download/mac/v1.27.0101%2B1848/Tiptop-Remote-1.27.0101-1848.zip" length="41339062" type="application/octet-stream" sparkle:edSignature="tYv/Br8MXZogOlEUpbLx0sQ70fqlHvKTDsEVpjNUh52gCEKWc+wXoofsch1+Qf7uaI0Cy4GLGsgQed+psNLoDg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 7O6VAqQbWpwrbIxdN+vBLVDWX6qOVtPB0j1QOdJgLGT+BPAYc3PO1cON4Q1xYaQ6D5cwhyAsP1MTKw43MxrKBw==
-length: 1284
+edSignature: lCNlLyg7xBqnF9GtPqs57A0othGs76a+ZeTKRsbc1dVZ/JejWVnLshusP8ith/LaE2fDXvAoc0l9rpCohh23Bg==
+length: 1337
 -->
