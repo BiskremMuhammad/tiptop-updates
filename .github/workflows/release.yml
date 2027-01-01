@@ -1,0 +1,372 @@
+# Gives a version to everybody when the owner's passkey signed for exactly that one, holds it, and takes it back after a "Stop".
+# The signer signs each list beforehand and leaves it here, locked. This job can't sign anything.
+# All of it stands in this one file, the public keys too: the signer's login may change every other file here, but no workflow.
+name: Release
+run-name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      yes:
+        description: What the release passkey signed, locked for this job
+        required: true
+  issues:
+    types: [opened, edited, reopened]
+permissions: {}
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.issue.user.id == 31923462)
+    # One at a time. One that waits may be dropped for a newer one: each looks for a "Stop" first, whatever it was started for.
+    # Here and not for the whole file, so that an issue of a stranger's never takes a place.
+    concurrency:
+      group: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Its keys are only for what runs from main.
+    environment: release
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      title: ${{ steps.release.outputs.title }}
+      text: ${{ steps.release.outputs.text }}
+    steps:
+      - id: release
+        shell: python3 -I {0}
+        env:
+          # The key's public half from the dashboard, the update key's, and the signer's for what is locked for it.
+          RELEASE_KEY: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA=="
+          UPDATE_KEY: "WLdYEoUY3fzAXY+jfJcseUqG5tVbQ862iyEJZpGk7I0="
+          SIGNER_LOCK: "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2XNq3AoZUbS39dJX/N8+dY8Xx7sL/KnfRhZbQeKp5B8M+U6hM8ij8q41c8AQSTR5iPnsJHcnhOPV8lPftuc/JITu3zaXlTIZ6IetY1F6KRHkwFgmfVTgcm8TM4HgEY9aO6LktxIdLBSvEdSu/0hP4grNNYG4OMJCTLW8gJMlwlPZDfQRanO0DiVFZq2i4bdEFG9mYSe8Jnqt9GZDGyxgt9HEN8zA3qxSUTMXMgpUuxp+2if/YcnX2IJ230lxDPGqJD6pKFHYx1GESyLbHVNPS2UaexDOuWCgxMrlHN7iuTaghAHi0EPcek4Zw/NvNkutOWQPwliW9FnEKiYLGuzXleSeniGwr2l2+d/v2oSZlkxaIKjk7C12jIiHNjtWBNO88ssvYlXBoXcjpA6Qpk1Aa0/1dwEifHALw+2StyOymXF2FL4LfmQVYR9goXT30RfDuxjlLn7x1EZ3Vmhq8C85TX63azebfl0dPjyk1n6VmUbQZMoNqJxF0f2Gq7trubUzAgMBAAE="
+          STOPPERS: '[{"login":"BiskremMuhammad","id":31923462,"repo":"BiskremMuhammad/tiptop-updates"},{"login":"tiptop-agents-biskremer[bot]","id":375684433,"repo":"BiskremMuhammad/tiptop-remote"}]'
+          SOURCE: ${{ github.repository }}
+          GITHUB_LOGIN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          YES_LOCK: ${{ secrets.YES_LOCK }}
+          LIST_LOCK: ${{ secrets.LIST_LOCK }}
+          PAGE: ${{ secrets.PAGE }}
+        run: |
+          # Nothing that came from outside is ever printed, run, or put into a command.
+          import base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          env = os.environ
+          HUB, API = env.get("GITHUB_SERVER_URL", ""), env.get("GITHUB_API_URL", "")
+          REPO, DAY, HOUR, SLACK = env["SOURCE"], 86400, 3600, 300
+          os.umask(0o077)
+          work = Path(tempfile.mkdtemp())
+          # What was sent to GitHub without a clear answer: then it may be out. And for what a Stop was carried out.
+          sent, carried = [], []
+
+          class No(Exception):
+              """Nothing goes out. Why, stands only in a test: everybody can read what this says, and somebody could learn from it what is locked."""
+          class Stopped(No):
+              """That may be told, because everybody can see the Stop."""
+          class Again(Exception):
+              """Somebody else wrote in between."""
+
+          def run(*line, give=None, cwd=None):
+              done = subprocess.run(line, input=give, capture_output=True, cwd=cwd, timeout=120)
+              return done.returncode == 0, done.stdout
+          def openssl(*line, give=None):
+              return run(env.get("OPENSSL", "/usr/bin/openssl"), *line, give=give)
+          def put(name, data):
+              (work / name).write_bytes(data)
+              return str(work / name)
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          def plain(text, most=60_000):
+              if not isinstance(text, str) or len(text) > most: raise No("Something isn't as it should be.")
+              return base64.b64decode(text, validate=True)
+          def when(text): return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+          def stamp(time): return datetime.fromtimestamp(time, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          # MARK: What is locked, as JWE (RFC 7516): a new AES key for each, locked with RSA-OAEP-256, and the text with A256GCM.
+
+          # Done by Node, which GitHub's machines have: openssl's command can't do it, and nothing of it is written by hand here. Keys and texts go in through the input.
+          NODE = """
+          const { constants, createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, privateDecrypt, publicEncrypt, randomBytes } = require('node:crypto');
+          const { key, text, data } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+          const head = Buffer.from('{"alg":"RSA-OAEP-256","enc":"A256GCM"}').toString('base64url');
+          const way = { padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' };
+          if (data !== undefined) {
+            const own = randomBytes(32), iv = randomBytes(12), box = createCipheriv('aes-256-gcm', own, iv).setAAD(Buffer.from(head));
+            const body = Buffer.concat([box.update(Buffer.from(data, 'base64')), box.final()]);
+            const locked = publicEncrypt({ key: createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' }), ...way }, own);
+            process.stdout.write([head, ...[locked, iv, body, box.getAuthTag()].map(one => one.toString('base64url'))].join('.'));
+          } else {
+            const parts = text.split('.');
+            if (parts.length !== 5 || parts[0] !== head) process.exit(1);
+            const [locked, iv, body, tag] = parts.slice(1).map(one => Buffer.from(one, 'base64url'));
+            if (iv.length !== 12 || tag.length !== 16) process.exit(1);
+            const box = createDecipheriv('aes-256-gcm', privateDecrypt({ key: createPrivateKey(key), ...way }, locked), iv, { authTagLength: 16 }).setAAD(Buffer.from(head)).setAuthTag(tag);
+            process.stdout.write(Buffer.concat([box.update(body), box.final()]));
+          }
+          """
+          def node(**what):
+              good, out = run(env.get("NODE", "node"), "-e", NODE, give=json.dumps(what).encode())
+              if not good: raise No("Something can't be locked or opened.")
+              return out
+          def unlock(text, key):
+              """$key: the name of the key. One is for what the owner says, and another one for the lists, so that none can be handed in as the other."""
+              if not isinstance(text, str) or len(text) > 60_000: raise No("Something can't be locked or opened.")
+              return node(key=env[key].strip() + "\n", text=text)
+          def lock(data): return node(key=env["SIGNER_LOCK"], data=base64.b64encode(data).decode()).decode()
+
+          # MARK: GitHub
+
+          def ask(path):
+              request = urllib.request.Request(API + path, headers={"Authorization": f"Bearer {env['GITHUB_LOGIN']}", "Accept": "application/vnd.github+json", "User-Agent": "release"})
+              with urllib.request.urlopen(request, timeout=30) as answer:
+                  return json.loads(answer.read(20_000_000))
+          def pages(path):
+              for page in range(1, 21):
+                  some = ask(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+                  if not isinstance(some, list): raise No("GitHub doesn't say whether there is a Stop.")
+                  yield from some
+                  if len(some) < 100: return
+              raise No("There is too much to look through for a Stop.")
+          # The same rule as the signer's.
+          def is_stop(title): return re.match(r"\s*stop\b", title or "", re.I) is not None
+          def stops(since):
+              """Every Stop by those who may, made or renamed since then, also when it is closed or has another name now."""
+              found, since = [], since - SLACK
+              for one in json.loads(env["STOPPERS"]):
+                  who = urllib.parse.quote(one["login"], safe="")
+                  if ask(f"/users/{who}")["id"] != one["id"]: raise No("Somebody who may stop has another name now.")
+                  for issue in pages(f"/repos/{one['repo']}/issues?creator={who}&state=all&since={stamp(since)}"):
+                      if "pull_request" in issue or issue["user"]["id"] != one["id"]: continue
+                      renamed = [e for e in pages(f"/repos/{one['repo']}/issues/{int(issue['number'])}/events") if e["event"] == "renamed"]
+                      names = [issue["title"]] + [e["rename"][k] for e in renamed for k in ("from", "to")]
+                      newest = max([when(issue["created_at"])] + [when(e["created_at"]) for e in renamed])
+                      if newest >= since and any(map(is_stop, names)): found.append(f"{one['repo']}#{int(issue['number'])}")
+              return found
+
+          # MARK: What is online
+
+          def git(*line, cwd=None):
+              good, out = run("/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=release", "-c", "user.email=release@users.noreply.github.com", *line, cwd=cwd)
+              if not good: raise Again()
+              return out
+          def load():
+              """A new copy each time, so that the commit only fits onto what was looked at."""
+              here = Path(tempfile.mkdtemp(dir=work))
+              git("clone", "-q", "--depth", "1", "--branch", "main", "--single-branch", env.get("PLACE") or f"git@github.com:{REPO}.git", str(here))
+              return here
+          def read(here, name):
+              file = here / name
+              if file.is_symlink() or not file.is_file(): return None
+              if file.stat().st_size > 200_000: raise No(f"{name} is too large.")
+              return file.read_bytes()
+
+          # What goes out, and where it lies. Only the Mac has testers.
+          ALL = {"mac": {"all": "mac.xml", "testers": "early.xml", "held": "held.json", "past": "released.json"},
+                 "windows": {"all": "windows.txt", "testers": None, "held": "held-windows.json", "past": "released-windows.json"}}
+          def by_update_key(body, sign):
+              key = put("update.der", bytes.fromhex("302a300506032b6570032100") + plain(env["UPDATE_KEY"]))
+              if not openssl("pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", key, "-rawin", "-in", put("body", body), "-sigfile", put("sign", sign))[0]: raise No("The list isn't signed by the update key.")
+          def signed(feed):
+              """What the update key signed of a Mac's list. Behind it may only stand that signature."""
+              end = re.search(rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]{88})\nlength: (\d{1,6})\n-->\s*\Z", feed)
+              if not end or int(end[2]) != end.start(): raise No("The list isn't signed.")
+              by_update_key(feed[:end.start()], base64.b64decode(end[1]))
+              return feed[:end.start()].decode()
+          def one(text, pattern):
+              found = re.findall(pattern, text)
+              if len(found) != 1: raise No("The list isn't as it should be.")
+              return found[0]
+          def facts(what, feed):
+              """What a list says, once its signature is right: version, build, the file's address, size and SHA-256, and whether it is only for testers."""
+              if what == "mac":
+                  text = signed(feed)
+                  address, size = one(text, r'<enclosure url="([^"]*)" length="(\d{1,9})"')
+                  return one(text, r"<sparkle:shortVersionString>([^<]*)<"), int(one(text, r"<sparkle:version>(\d{1,9})</sparkle:version>")), address, int(size), None, "sparkle:channel" in text
+              # The first line signs all that follows. What it is for stands in front there, so that nothing signed for the Mac can be one.
+              found = re.fullmatch(rb"([A-Za-z0-9+/]{86}==)\n(tiptop windows update v1\nversion (\d{1,3}\.\d{2}\.\d{3,4})\nbuild (\d{1,9})\nsize (\d{1,9})\nsha256 ([0-9a-f]{64})\ndate \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n)", feed)
+              if not found: raise No("The list isn't as it should be.")
+              by_update_key(found[2], base64.b64decode(found[1]))
+              version, build, size, zipped = (one.decode() for one in found.groups()[2:])
+              # The app puts it together in the same way.
+              return version, int(build), f"{HUB}/{REPO}/releases/download/windows%2Fv{version}%2B{build}/Tiptop-Setup.exe", int(size), zipped, False
+
+          # MARK: The owner's yes
+
+          def check(press, held):
+              """Whether the release passkey signed for exactly what is held, on our page, a moment ago."""
+              auth, client, sign = (plain(press[k], 4000) for k in ("auth", "client", "sign"))
+              key = put("release.der", plain(env["RELEASE_KEY"]))
+              signed_by = openssl("dgst", "-sha256", "-verify", key, "-keyform", "DER", "-signature", put("sign", sign), put("body", auth + hashlib.sha256(client).digest()))
+              if not signed_by[0]: raise No("It isn't the release passkey.")
+              says, page = json.loads(client), env["PAGE"]
+              if says["type"] != "webauthn.get" or says["origin"] != page or says.get("crossOrigin") not in (None, False) or "topOrigin" in says: raise No("It was signed somewhere else.")
+              if len(auth) < 37 or auth[:32] != hashlib.sha256(urllib.parse.urlsplit(page).hostname.encode()).digest(): raise No("It was signed for another name.")
+              if auth[32] & 5 != 5: raise No("Nobody showed who they are.")
+              text = base64.urlsafe_b64decode(says["challenge"] + "=" * (-len(says["challenge"]) % 4)).decode()
+              *lines, at = text.split("\n")
+              if lines != words(held): raise No("It was signed for something else, or another version is held now.")
+              if not re.fullmatch(r"\d{10}", at) or not -HOUR <= int(at) - time.time() <= SLACK: raise No("It is too old.")
+          def words(held):
+              return ["Release to everybody", held["for"], held["id"], held["version"], str(held["build"]), held["zip"], held["list"]]
+
+          def known(held, what):
+              """The signer's login could have written anything here."""
+              if not isinstance(held, dict) or held.get("for") != what: raise No("No version is held for everybody.")
+              if not all(isinstance(held.get(k), str) and re.fullmatch(form, held[k]) for k, form in (("id", "[0-9a-f]{32}"), ("version", r"\d{1,3}\.\d{2}\.\d{3,4}"), ("zip", "[0-9a-f]{64}"), ("list", "[0-9a-f]{64}"))): raise No("What is held isn't as it should be.")
+              if type(held.get("build")) is not int or not 0 < held["build"] < 10**9: raise No("What is held isn't as it should be.")
+              # One in the future would hide each Stop until then.
+              if type(held.get("time")) is not int or not 0 < held["time"] <= time.time() + SLACK: raise No("What is held isn't as it should be.")
+              return held
+
+          # MARK: One round
+
+          def go(what, wish):
+              here, files, where = load(), ALL[what], "" if what == "mac" else " for Windows"
+              feed, now = read(here, files["all"]), time.time()
+              if feed is None and what == "mac": raise No("There is no list for everybody.")
+              # Something else in the place of these two must not keep a Stop from being carried out.
+              held = wrong = None
+              try:
+                  held = json.loads(read(here, files["held"]) or b"null")
+                  if held is not None: known(held, what)
+              except Exception as error: held, wrong = None, error
+              try:
+                  past = json.loads(read(here, files["past"]) or b"{}")
+                  if past.get("out") is not None: known({**past["out"], "time": past["out"]["at"]}, what); past["out"]["isBack"], past["out"]["before"]
+              except Exception: past = {}
+              out = past.get("out")
+              isout = out is not None and not out["isBack"] and feed is not None and sha(feed) == out["list"]
+              isnew = isout and now - out["at"] < DAY
+              def finish(message):
+                  (here / files["past"]).write_text(json.dumps(past, indent=1, sort_keys=True) + "\n")
+                  git("add", "-A", cwd=here)
+                  if run("/usr/bin/git", "diff", "--cached", "--quiet", cwd=here)[0]: return
+                  git("commit", "-q", "-m", message, cwd=here)
+                  sent.append(past.get("out", {}).get("id") or message)
+                  git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=here)
+              if wish and "try" in wish:
+                  # From the setup: whether it opens what is locked for it, knows the page, and may write here. No list changes.
+                  if not isinstance(wish["try"], str) or not re.fullmatch("[0-9a-f]{32}", wish["try"]): raise No("Something isn't as it should be.")
+                  if not re.fullmatch(r"https://[a-z0-9.-]+", env["PAGE"]): raise No("The dashboard's address isn't there.")
+                  lock(b"x")
+                  past["tried"] = {"id": wish["try"], "at": int(now)}
+                  finish("Tried")
+                  return None
+              def back():
+                  """The list from before. It was signed when it went out, and is looked at again. Without one, there is none again."""
+                  before = plain(out["before"], 300_000)
+                  if before:
+                      if facts(what, before)[1] >= out["build"]: raise No("The list from before isn't older.")
+                      (here / files["all"]).write_bytes(before)
+                  elif what == "mac": raise No("The list from before isn't there.")
+                  else: (here / files["all"]).unlink()
+                  out["isBack"] = True
+                  return before
+
+              times = [one[key] for one, key in ((held, "time"), (out, "at")) if one is not None]
+              if times:
+                  if found := stops(max(times)):
+                      # Testers go back to what everybody has, as the signer does it.
+                      before = back() if isnew else feed
+                      if files["testers"]: (here / files["testers"]).write_bytes(before)
+                      there = here / files["held"]
+                      changed = held is not None or wrong is not None or isnew
+                      if there.is_dir() and not there.is_symlink(): shutil.rmtree(there)
+                      else: there.unlink(missing_ok=True)
+                      past["stop"] = found[0]
+                      finish("A Stop")
+                      sent.clear()
+                      carried.append(what)
+                      if wish: raise Stopped("There is a Stop.")
+                      return ("A Stop was carried out", "Nothing new goes out. " + (f"Everybody is offered the version from before {out['version']} ({out['build']}) again. Whoever has it keeps it." if isnew else "No version was taken back from everybody.")) if changed else None
+              if not wish: return None
+
+              def is_held(name): return f"{name['version']} ({name['build']}){where} is held", "It doesn't go to everybody. Whoever has it keeps it. The next version can go out."
+              def is_out(name): return f"Everybody gets {name['version']} ({name['build']}){where}", "The release passkey signed for it. Within a day the dashboard can still hold it. A Stop does that too."
+              if "hold" in wish:
+                  if sent and past.get("held", {}).get("id") == wish["hold"]: return is_held(past["held"])
+                  if held is not None and wish["hold"] == held["id"]:
+                      (here / files["held"]).unlink()
+                      name = held
+                  elif isnew and wish["hold"] == out["id"]:
+                      back()
+                      name = out
+                  else: raise No("That version can't be held any more.")
+                  past["held"] = {k: name[k] for k in ("for", "id", "version", "build", "zip")} | {"at": int(now)}
+                  finish(f"Held: {name['version']} ({name['build']})")
+                  return is_held(name)
+              # Sent a moment ago, and the answer got lost.
+              if isout and out["id"] in sent: return is_out(out)
+              if held is None: raise wrong or No("No version is held for everybody.")
+              check(wish, held)
+              new = unlock(held["locked"], "LIST_LOCK")
+              if sha(new) != held["list"]: raise No("The list isn't the one that was signed for.")
+              version, build, address, size, zipped, isforsome = facts(what, new)
+              if build != held["build"] or version != held["version"] or zipped not in (None, held["zip"]) or isforsome: raise No("The list is for something else.")
+              if feed is not None and facts(what, feed)[1] >= held["build"]: raise No("Everybody has this version or a newer one.")
+              # As everybody will load it.
+              if not address.startswith(f"{HUB}/{REPO}/releases/download/"): raise No("The file lies somewhere else.")
+              with urllib.request.urlopen(address, timeout=120) as file: data = file.read(200_000_000)
+              if len(data) != size or sha(data) != held["zip"]: raise No("The file isn't the one that was signed for.")
+              # Several in one day: it goes back to the last one that was out for a day.
+              before = out["before"] if isnew else base64.b64encode(feed or b"").decode()
+              past["out"] = {k: held[k] for k in ("for", "id", "version", "build", "zip", "list", "time")} | {"at": int(now), "before": before, "isBack": False, "yes": lock(json.dumps(wish).encode())}
+              (here / files["all"]).write_bytes(new)
+              (here / files["held"]).unlink()
+              # Once more, right before it goes out. What was found is carried out from the start.
+              if stops(held["time"]): raise Again()
+              finish(f"To everybody: {held['version']} ({held['build']})")
+              return is_out(held)
+
+          def tries(what, wish):
+              for _ in range(4):
+                  try: return go(what, wish)
+                  except Again: time.sleep(float(env.get("PAUSE", "5")))
+              raise No("GitHub doesn't take it.")
+          def begin():
+              if env.get("GITHUB_REF") != "refs/heads/main": raise No("It doesn't run from main.")
+              if not env.get("PLACE"):
+                  # GitHub's own key, from api.github.com/meta.
+                  hosts = put("hosts", b"github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n")
+                  key = put("deploy", env["DEPLOY_KEY"].strip().encode() + b"\n")
+                  os.environ["GIT_SSH_COMMAND"] = f"ssh -F /dev/null -i {key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={hosts}"
+              # Whatever it was started for, and for everything that goes out: a Stop comes first. And so it takes as long when what came in can't be opened.
+              # One that fails must not keep it from the other.
+              done, wrong = [], []
+              for what in ALL:
+                  try: done += [one for one in [tries(what, None)] if one]
+                  except Exception as error: wrong.append(error)
+              if wrong: raise wrong[0]
+              if not isstarted: return (done[0][0], " ".join(text for _, text in done)) if done else None
+              wish = json.loads(unlock(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]["yes"], "YES_LOCK"))
+              if not isinstance(wish, dict) or not isinstance(wish.get("for"), str) or wish["for"] not in ALL: raise No("Something isn't as it should be.")
+              # An old one may still be found for the other, whose last version is from before it. A new one is found for this one too, by its own look.
+              if wish["for"] in carried and "try" not in wish: raise Stopped("There is a Stop.")
+              return tries(wish["for"], wish)
+
+          def tell(title, text):
+              print(title)
+              with open(env["GITHUB_OUTPUT"], "a") as file: file.write(f"title={title}\ntext={text}\n")
+          isstarted = env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+          try:
+              if done := begin(): tell(*done)
+              else: print("There was nothing to do.")
+          except Exception as error:
+              # Only in a test.
+              if env.get("PLACE"): print("WHY", type(error).__name__, error, file=sys.stderr)
+              why = "There is a Stop." if isinstance(error, Stopped) else "The job didn't take it."
+              tell("A release didn't go out" if isstarted else "A Stop wasn't carried out" + (" everywhere" if carried else ""), f"{why} {'Whether something changed is not known. Look at the dashboard.' if sent else 'Nothing went to everybody.'}")
+              sys.exit(1)
+
+  # GitHub sends the owner a mail for it, whatever the dashboard shows. It has none of the keys.
+  tell:
+    needs: release
+    if: always() && needs.release.outputs.title != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ needs.release.outputs.title }}
+          TEXT: ${{ needs.release.outputs.text }}
+        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$TEXT"
