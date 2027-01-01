@@ -6,7 +6,8 @@ run-name: Release
 on:
   workflow_dispatch:
     inputs:
-      yes:
+      # Not "yes": GitHub reads that name as true, and then takes no start.
+      signed:
         description: What the release passkey signed, locked for this job
         required: true
   issues:
@@ -36,7 +37,7 @@ jobs:
           # The key's public half from the dashboard, the update key's, and the signer's for what is locked for it.
           RELEASE_KEY: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA=="
           UPDATE_KEY: "WLdYEoUY3fzAXY+jfJcseUqG5tVbQ862iyEJZpGk7I0="
-          SIGNER_LOCK: "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2XNq3AoZUbS39dJX/N8+dY8Xx7sL/KnfRhZbQeKp5B8M+U6hM8ij8q41c8AQSTR5iPnsJHcnhOPV8lPftuc/JITu3zaXlTIZ6IetY1F6KRHkwFgmfVTgcm8TM4HgEY9aO6LktxIdLBSvEdSu/0hP4grNNYG4OMJCTLW8gJMlwlPZDfQRanO0DiVFZq2i4bdEFG9mYSe8Jnqt9GZDGyxgt9HEN8zA3qxSUTMXMgpUuxp+2if/YcnX2IJ230lxDPGqJD6pKFHYx1GESyLbHVNPS2UaexDOuWCgxMrlHN7iuTaghAHi0EPcek4Zw/NvNkutOWQPwliW9FnEKiYLGuzXleSeniGwr2l2+d/v2oSZlkxaIKjk7C12jIiHNjtWBNO88ssvYlXBoXcjpA6Qpk1Aa0/1dwEifHALw+2StyOymXF2FL4LfmQVYR9goXT30RfDuxjlLn7x1EZ3Vmhq8C85TX63azebfl0dPjyk1n6VmUbQZMoNqJxF0f2Gq7trubUzAgMBAAE="
+          SIGNER_LOCK: "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4pYoe1UDFi+IZNovEvW1/AQH8YyX8MmMyOtYDU8c2D/oH7lL5Kq+NJQWgANT9IV4aSzeLb7VOQO57PfZ0Q3EihozNBgl0073JaGOOA7XBfNEkEvsLBfrD4swuX3CQH9EAGpCuYgd/jA0P8Gn4bO69GXoYX9GXRGeGhKBwtTp3ADLX/PMQUtDHzqqv/Hw1Dz+f5VMojuwANDDZHUNDlH4mab1QYF7u3Mn1DKpTLTYi04jkoFaUZrMF7rFvBgagg/xkA0/pkbtO0JRoHVZVpCd/LoqW0v2VO+d+xq1d/wOoybRT2WDLrSmSXhSF2h1t80zDx1+ZXDqgBbNsh47KQI1Jht5Yr2HoIMLNHyaf2c66ccmmckQw8CfmQrsve4oHVbKJDytnrjEcZfL546UfPQdPqenrz5zOBsKIozsHisKymPgYtyEiYa1Bz0+7c3FgF+4NuP+FWC1af4HY1D5vSt5Wl/PN5hMmV4NdknSidMbA0uOsK05pJJhWgkYKvY8AvHNAgMBAAE="
           STOPPERS: '[{"login":"BiskremMuhammad","id":31923462,"repo":"BiskremMuhammad/tiptop-updates"},{"login":"tiptop-agents-biskremer[bot]","id":375684433,"repo":"BiskremMuhammad/tiptop-remote"}]'
           SOURCE: ${{ github.repository }}
           GITHUB_LOGIN: ${{ github.token }}
@@ -336,7 +337,7 @@ jobs:
                   except Exception as error: wrong.append(error)
               if wrong: raise wrong[0]
               if not isstarted: return (done[0][0], " ".join(text for _, text in done)) if done else None
-              wish = json.loads(unlock(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]["yes"], "YES_LOCK"))
+              wish = json.loads(unlock(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]["signed"], "YES_LOCK"))
               if not isinstance(wish, dict) or not isinstance(wish.get("for"), str) or wish["for"] not in ALL: raise No("Something isn't as it should be.")
               # An old one may still be found for the other, whose last version is from before it. A new one is found for this one too, by its own look.
               if wish["for"] in carried and "try" not in wish: raise Stopped("There is a Stop.")
