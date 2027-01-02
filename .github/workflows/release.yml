@@ -34,8 +34,8 @@ jobs:
       - id: release
         shell: python3 -I {0}
         env:
-          # The key's public half from the dashboard, the update key's, and the signer's for what is locked for it.
-          RELEASE_KEY: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA=="
+          # The release passkeys' public halves, one to three with a blank between. Only the setup on the signer's Mac changes this line. Then the update key's, and the signer's for what is locked for it.
+          RELEASE_KEYS: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA=="
           UPDATE_KEY: "WLdYEoUY3fzAXY+jfJcseUqG5tVbQ862iyEJZpGk7I0="
           SIGNER_LOCK: "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4pYoe1UDFi+IZNovEvW1/AQH8YyX8MmMyOtYDU8c2D/oH7lL5Kq+NJQWgANT9IV4aSzeLb7VOQO57PfZ0Q3EihozNBgl0073JaGOOA7XBfNEkEvsLBfrD4swuX3CQH9EAGpCuYgd/jA0P8Gn4bO69GXoYX9GXRGeGhKBwtTp3ADLX/PMQUtDHzqqv/Hw1Dz+f5VMojuwANDDZHUNDlH4mab1QYF7u3Mn1DKpTLTYi04jkoFaUZrMF7rFvBgagg/xkA0/pkbtO0JRoHVZVpCd/LoqW0v2VO+d+xq1d/wOoybRT2WDLrSmSXhSF2h1t80zDx1+ZXDqgBbNsh47KQI1Jht5Yr2HoIMLNHyaf2c66ccmmckQw8CfmQrsve4oHVbKJDytnrjEcZfL546UfPQdPqenrz5zOBsKIozsHisKymPgYtyEiYa1Bz0+7c3FgF+4NuP+FWC1af4HY1D5vSt5Wl/PN5hMmV4NdknSidMbA0uOsK05pJJhWgkYKvY8AvHNAgMBAAE="
           STOPPERS: '[{"login":"BiskremMuhammad","id":31923462,"repo":"BiskremMuhammad/tiptop-updates"},{"login":"tiptop-agents-biskremer[bot]","id":375684433,"repo":"BiskremMuhammad/tiptop-remote"}]'
@@ -191,19 +191,21 @@ jobs:
 
           # MARK: The owner's yes
 
-          def check(press, held):
-              """Whether the release passkey signed for exactly what is held, on our page, a moment ago."""
+          def check(press, wanted):
+              """Whether exactly one of the release passkeys signed exactly these words, on our page, a moment ago."""
               auth, client, sign = (plain(press[k], 4000) for k in ("auth", "client", "sign"))
-              key = put("release.der", plain(env["RELEASE_KEY"]))
-              signed_by = openssl("dgst", "-sha256", "-verify", key, "-keyform", "DER", "-signature", put("sign", sign), put("body", auth + hashlib.sha256(client).digest()))
-              if not signed_by[0]: raise No("It isn't the release passkey.")
+              keys = env["RELEASE_KEYS"].split(" ")
+              if not 1 <= len(keys) <= 3 or len(set(keys)) != len(keys): raise No("The release passkeys aren't as they should be.")
+              signature, body = put("sign", sign), put("body", auth + hashlib.sha256(client).digest())
+              by = [key for key in keys if openssl("dgst", "-sha256", "-verify", put("release.der", plain(key)), "-keyform", "DER", "-signature", signature, body)[0]]
+              if len(by) != 1: raise No("It isn't the release passkey.")
               says, page = json.loads(client), env["PAGE"]
               if says["type"] != "webauthn.get" or says["origin"] != page or says.get("crossOrigin") not in (None, False) or "topOrigin" in says: raise No("It was signed somewhere else.")
               if len(auth) < 37 or auth[:32] != hashlib.sha256(urllib.parse.urlsplit(page).hostname.encode()).digest(): raise No("It was signed for another name.")
               if auth[32] & 5 != 5: raise No("Nobody showed who they are.")
               text = base64.urlsafe_b64decode(says["challenge"] + "=" * (-len(says["challenge"]) % 4)).decode()
               *lines, at = text.split("\n")
-              if lines != words(held): raise No("It was signed for something else, or another version is held now.")
+              if lines != wanted: raise No("It was signed for something else, or another version is held now.")
               if not re.fullmatch(r"\d{10}", at) or not -HOUR <= int(at) - time.time() <= SLACK: raise No("It is too old.")
           def words(held):
               return ["Release to everybody", held["for"], held["id"], held["version"], str(held["build"]), held["zip"], held["list"]]
@@ -245,7 +247,7 @@ jobs:
                   git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=here)
               if wish and "try" in wish:
                   # From the setup: whether it opens what is locked for it, knows the page, and may write here. No list changes.
-                  if not isinstance(wish["try"], str) or not re.fullmatch("[0-9a-f]{32}", wish["try"]): raise No("Something isn't as it should be.")
+                  if set(wish) != {"for", "try"} or not isinstance(wish["try"], str) or not re.fullmatch("[0-9a-f]{32}", wish["try"]): raise No("Something isn't as it should be.")
                   if not re.fullmatch(r"https://[a-z0-9.-]+", env["PAGE"]): raise No("The dashboard's address isn't there.")
                   lock(b"x")
                   past["tried"] = {"id": wish["try"], "at": int(now)}
@@ -297,7 +299,7 @@ jobs:
               # Sent a moment ago, and the answer got lost.
               if isout and out["id"] in sent: return is_out(out)
               if held is None: raise wrong or No("No version is held for everybody.")
-              check(wish, held)
+              check(wish, words(held))
               new = unlock(held["locked"], "LIST_LOCK")
               if sha(new) != held["list"]: raise No("The list isn't the one that was signed for.")
               version, build, address, size, zipped, isforsome = facts(what, new)
@@ -323,6 +325,7 @@ jobs:
                   except Again: time.sleep(float(env.get("PAUSE", "5")))
               raise No("GitHub doesn't take it.")
           def begin():
+              global istry
               if env.get("GITHUB_REF") != "refs/heads/main": raise No("It doesn't run from main.")
               if not env.get("PLACE"):
                   # GitHub's own key, from api.github.com/meta.
@@ -339,6 +342,7 @@ jobs:
               if not isstarted: return (done[0][0], " ".join(text for _, text in done)) if done else None
               wish = json.loads(unlock(json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]["signed"], "YES_LOCK"))
               if not isinstance(wish, dict) or not isinstance(wish.get("for"), str) or wish["for"] not in ALL: raise No("Something isn't as it should be.")
+              istry = "try" in wish
               # An old one may still be found for the other, whose last version is from before it. A new one is found for this one too, by its own look.
               if wish["for"] in carried and "try" not in wish: raise Stopped("There is a Stop.")
               return tries(wish["for"], wish)
@@ -346,7 +350,7 @@ jobs:
           def tell(title, text):
               print(title)
               with open(env["GITHUB_OUTPUT"], "a") as file: file.write(f"title={title}\ntext={text}\n")
-          isstarted = env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+          isstarted, istry = env["GITHUB_EVENT_NAME"] == "workflow_dispatch", False
           try:
               if done := begin(): tell(*done)
               else: print("There was nothing to do.")
@@ -354,7 +358,8 @@ jobs:
               # Only in a test.
               if env.get("PLACE"): print("WHY", type(error).__name__, error, file=sys.stderr)
               why = "There is a Stop." if isinstance(error, Stopped) else "The job didn't take it."
-              tell("A release didn't go out" if isstarted else "A Stop wasn't carried out" + (" everywhere" if carried else ""), f"{why} {'Whether something changed is not known. Look at the dashboard.' if sent else 'Nothing went to everybody.'}")
+              if istry: tell("The try didn't work", "Nothing went out.")
+              else: tell("A release didn't go out" if isstarted else "A Stop wasn't carried out" + (" everywhere" if carried else ""), f"{why} {'Whether something changed is not known. Look at the dashboard.' if sent else 'Nothing went to everybody.'}")
               sys.exit(1)
 
   # GitHub sends the owner a mail for it, whatever the dashboard shows. It has none of the keys.
