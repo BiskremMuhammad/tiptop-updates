@@ -35,7 +35,7 @@ jobs:
         shell: python3 -I {0}
         env:
           # The release passkeys' public halves, one to three with a blank between. Only the setup on the signer's Mac changes this line. Then the update key's, and the signer's for what is locked for it.
-          RELEASE_KEYS: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA=="
+          RELEASE_KEYS: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGkQ6KXnsyN6uBBQ/ykuOYzRlLuSheS/6oXNDQhsd2hc5meJn7FAkhYO4qhdcOBL7W1VrzrE2/GS45f9lfVu/rA== MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKdCQsh7K+5rS6ckwgvvuDD66/fT3gru/DR7BOdTURq6UCF5yUdA7kWBwQB+g9JMMWsNBd46D+KWkiKmInyYiIg=="
           UPDATE_KEY: "WLdYEoUY3fzAXY+jfJcseUqG5tVbQ862iyEJZpGk7I0="
           SIGNER_LOCK: "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4pYoe1UDFi+IZNovEvW1/AQH8YyX8MmMyOtYDU8c2D/oH7lL5Kq+NJQWgANT9IV4aSzeLb7VOQO57PfZ0Q3EihozNBgl0073JaGOOA7XBfNEkEvsLBfrD4swuX3CQH9EAGpCuYgd/jA0P8Gn4bO69GXoYX9GXRGeGhKBwtTp3ADLX/PMQUtDHzqqv/Hw1Dz+f5VMojuwANDDZHUNDlH4mab1QYF7u3Mn1DKpTLTYi04jkoFaUZrMF7rFvBgagg/xkA0/pkbtO0JRoHVZVpCd/LoqW0v2VO+d+xq1d/wOoybRT2WDLrSmSXhSF2h1t80zDx1+ZXDqgBbNsh47KQI1Jht5Yr2HoIMLNHyaf2c66ccmmckQw8CfmQrsve4oHVbKJDytnrjEcZfL546UfPQdPqenrz5zOBsKIozsHisKymPgYtyEiYa1Bz0+7c3FgF+4NuP+FWC1af4HY1D5vSt5Wl/PN5hMmV4NdknSidMbA0uOsK05pJJhWgkYKvY8AvHNAgMBAAE="
           STOPPERS: '[{"login":"BiskremMuhammad","id":31923462,"repo":"BiskremMuhammad/tiptop-updates"},{"login":"tiptop-agents-biskremer[bot]","id":375684433,"repo":"BiskremMuhammad/tiptop-remote"}]'
